@@ -1,0 +1,21 @@
+// servidor principal
+import express from 'express';
+import sqlite3 from 'sqlite3';
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcrypt';
+import cors from 'cors';
+import dotenv from 'dotenv';
+dotenv.config();
+const app = express();
+app.use(cors());
+app.use(express.json());
+const db = new sqlite3.Database('./db.sqlite');
+const SECRET = process.env.JWT_SECRET || 'segredo_local';
+function auth(role=null){return (req,res,next)=>{const token=req.headers.authorization?.split(' ')[1];if(!token)return res.sendStatus(401);jwt.verify(token,SECRET,(err,user)=>{if(err)return res.sendStatus(403);if(role&&user.role!==role)return res.sendStatus(403);req.user=user;next();});}};
+app.post('/login',(req,res)=>{const{email,password}=req.body;db.get('SELECT * FROM users WHERE email=?',[email],async(err,row)=>{if(!row)return res.sendStatus(401);const ok=await bcrypt.compare(password,row.password);if(!ok)return res.sendStatus(401);const token=jwt.sign({id:row.id,role:row.role,name:row.name},SECRET);res.json({token});});});
+app.post('/users',auth('admin'),async(req,res)=>{const{name,email,password}=req.body;const hash=await bcrypt.hash(password,10);db.run('INSERT INTO users (name,email,password,role) VALUES (?,?,?,?)',[name,email,hash,'user'],function(err){if(err)return res.status(400).send(err.message);res.json({id:this.lastID});});});
+app.get('/users',auth('admin'),(req,res)=>{db.all('SELECT id,name,email,role FROM users',[],(err,rows)=>{res.json(rows)});});
+app.delete('/users/:id',auth('admin'),(req,res)=>{db.run('DELETE FROM users WHERE id=?',[req.params.id],()=>res.json({ok:true}));});
+app.post('/consultations',auth('admin'),(req,res)=>{const{user_id,date,type,notes}=req.body;db.run('INSERT INTO consultations (user_id,date,type,notes) VALUES (?,?,?,?)',[user_id,date,type,notes],()=>res.json({ok:true}));});
+app.get('/consultations/:uid',auth(),(req,res)=>{if(req.user.role!=='admin'&&req.user.id!=req.params.uid)return res.sendStatus(403);db.all('SELECT * FROM consultations WHERE user_id=?',[req.params.uid],(e,r)=>res.json(r));});
+app.listen(3001,()=>console.log('Rodando porta 3001'));
